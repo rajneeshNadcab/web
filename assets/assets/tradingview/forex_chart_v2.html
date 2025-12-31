@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TradingView Chart</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    html, body {
+      height: 100%;
+      width: 100%;
+      overflow: hidden;
+      background: #111111;
+    }
+    #chart-container {
+      width: 100%;
+      height: 100%;
+      position: relative;
+      overflow: hidden; /* ✅ allows us to crop toolbars by shifting the iframe */
+    }
+    #tradingview-widget {
+      width: 100%;
+      height: 100%;
+      border: none;
+      display: block;
+    }
+    .loading {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: #dddddd;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 14px;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <div id="chart-container">
+    <div class="loading" id="loading-indicator">Loading TradingView Chart...</div>
+    <iframe
+      id="tradingview-widget"
+      src=""
+      frameborder="0"
+      allowtransparency="true"
+      scrolling="no"
+      allowfullscreen="true"
+      style="display: none;">
+    </iframe>
+  </div>
+
+  <script type="text/javascript">
+    let currentSymbol = 'EURUSD';
+    let currentInterval = '1';
+    window.chartInitialized = false;
+    // ✅ Tools toggle (controlled by Flutter)
+    // Default: tools OFF (main screen). Fullscreen will turn it ON via setChartToolsEnabled(true).
+    window.__chartToolsEnabled = false;
+
+    function postToFlutter(payload) {
+      try {
+        if (window.FlutterChannel) {
+          FlutterChannel.postMessage(JSON.stringify(payload));
+        }
+      } catch (e) {
+        // ignore
+      }
+    }
+
+    function applyIframeLayout() {
+      const iframe = document.getElementById('tradingview-widget');
+      if (!iframe) return;
+
+      const toolsEnabled = window.__chartToolsEnabled === true;
+
+      if (toolsEnabled) {
+        // Fullscreen: show everything
+        iframe.style.position = 'absolute';
+        iframe.style.top = '0px';
+        iframe.style.left = '0px';
+        iframe.style.width = '100%';
+        iframe.style.height = '100%';
+      } else {
+        // Main screen: crop TradingView toolbars even if URL params are ignored.
+        const cropTopPx = 64;
+        const cropLeftPx = 56;
+        const cropRightPx = 64;
+
+        iframe.style.position = 'absolute';
+        iframe.style.top = `-${cropTopPx}px`;
+        iframe.style.left = `-${cropLeftPx}px`;
+        iframe.style.width = `calc(100% + ${cropLeftPx + cropRightPx}px)`;
+        iframe.style.height = `calc(100% + ${cropTopPx}px)`;
+      }
+    }
+
+    window.setChartToolsEnabled = function(enabled) {
+      window.__chartToolsEnabled = !!enabled;
+      applyIframeLayout();
+      postToFlutter({
+        type: 'debugTools',
+        message: `setChartToolsEnabled(${window.__chartToolsEnabled}) v2`,
+      });
+      if (window.chartInitialized) {
+        initializeChart(currentSymbol, currentInterval);
+      }
+    };
+
+    function mapInterval(interval) {
+      if (!interval) return '1';
+
+      if (interval.endsWith('m')) {
+        return interval.replace('m', '');
+      } else if (interval.endsWith('h')) {
+        const hours = parseInt(interval.replace('h', ''));
+        if (hours === 1) {
+          return '60';
+        } else if (hours === 4) {
+          return '240';
+        }
+        return (hours * 60).toString();
+      } else if (interval.endsWith('D')) {
+        return interval;
+      } else if (interval.endsWith('W')) {
+        return interval;
+      } else if (interval.endsWith('M')) {
+        return interval;
+      }
+      return interval;
+    }
+
+    function initializeChart(symbol, interval) {
+      symbol = symbol || 'EURUSD';
+      interval = interval || '1';
+
+      currentSymbol = symbol;
+      currentInterval = interval;
+
+      const iframe = document.getElementById('tradingview-widget');
+      const loading = document.getElementById('loading-indicator');
+
+      if (!iframe) {
+        console.error('❌ TradingView iframe not found');
+        return;
+      }
+
+      const tvInterval = mapInterval(interval);
+
+      applyIframeLayout();
+
+      const toolsEnabled = window.__chartToolsEnabled === true;
+      const hideTopToolbar = toolsEnabled ? '0' : '1';
+      const hideSideToolbar = toolsEnabled ? '0' : '1';
+      const hideVolume = toolsEnabled ? '0' : '1';
+      const allowSymbolChange = toolsEnabled ? 'true' : 'false';
+
+      // Prefer explicit FOREX exchange symbol so TradingView shows full UI consistently.
+      let tvSymbol = symbol;
+      if (typeof tvSymbol === 'string' && tvSymbol.indexOf(':') === -1) {
+        tvSymbol = 'FX:' + tvSymbol;
+      }
+
+      const widgetUrl =
+        `https://www.tradingview.com/widgetembed/?symbol=${encodeURIComponent(tvSymbol)}` +
+        `&interval=${tvInterval}` +
+        `&theme=dark&style=1&locale=en` +
+        `&toolbar_bg=rgba(0,0,0,0)` +
+        `&enable_publishing=false` +
+        `&hide_top_toolbar=${hideTopToolbar}` +
+        `&hide_side_toolbar=${hideSideToolbar}` +
+        `&hide_volume=${hideVolume}` +
+        `&allow_symbol_change=${allowSymbolChange}` +
+        `&save_image=false&studies=%5B%5D` +
+        `&support_host=https%3A%2F%2Fwww.tradingview.com&width=100%25&height=100%25`;
+      postToFlutter({
+        type: 'debugTools',
+        message: `initializeChart tools=${toolsEnabled} hideTop=${hideTopToolbar} hideSide=${hideSideToolbar} hideVolume=${hideVolume} sym=${tvSymbol} v2`,
+        url: widgetUrl,
+      });
+
+      if (loading) {
+        loading.style.display = 'block';
+      }
+      iframe.style.display = 'none';
+
+      iframe.src = widgetUrl;
+
+      setTimeout(function() {
+        iframe.style.display = 'block';
+        if (loading) {
+          loading.style.display = 'none';
+        }
+        window.chartInitialized = true;
+
+        if (window.FlutterChannel) {
+          FlutterChannel.postMessage(JSON.stringify({
+            type: 'chartReady',
+            message: 'TradingView chart initialized'
+          }));
+        }
+      }, 1000);
+
+      iframe.onload = function() {
+        if (loading) {
+          loading.style.display = 'none';
+        }
+        iframe.style.display = 'block';
+        window.chartInitialized = true;
+
+        if (window.FlutterChannel) {
+          FlutterChannel.postMessage(JSON.stringify({
+            type: 'chartReady',
+            message: 'TradingView chart initialized'
+          }));
+        }
+      };
+
+      iframe.onerror = function() {
+        if (loading) {
+          loading.textContent = 'Failed to load chart. Please check your internet connection.';
+        }
+        if (window.FlutterChannel) {
+          FlutterChannel.postMessage(JSON.stringify({
+            type: 'error',
+            message: 'Failed to load TradingView widget'
+          }));
+        }
+      };
+    }
+
+    window.updateChart = function(symbol, interval) {
+      if (!symbol) return;
+      if (symbol !== currentSymbol || interval !== currentInterval) {
+        initializeChart(symbol, interval);
+      }
+    };
+
+    // ✅ Web/iframe: read initial config from URL query params
+    // Example: forex_chart_v2.html?symbol=EURUSD&interval=1m&tools=1
+    function readQueryParams() {
+      try {
+        const params = new URLSearchParams(window.location.search || '');
+        const symbol = params.get('symbol') || 'EURUSD';
+        const interval = params.get('interval') || '1m';
+        const tools = params.get('tools');
+        if (tools === '1') {
+          window.__chartToolsEnabled = true;
+        } else if (tools === '0') {
+          window.__chartToolsEnabled = false;
+        }
+        return { symbol, interval };
+      } catch (e) {
+        return { symbol: 'EURUSD', interval: '1m' };
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function() {
+        setTimeout(function() {
+          const cfg = readQueryParams();
+          initializeChart(cfg.symbol, cfg.interval);
+        }, 100);
+      });
+    } else {
+      setTimeout(function() {
+        const cfg = readQueryParams();
+        initializeChart(cfg.symbol, cfg.interval);
+      }, 100);
+    }
+  </script>
+</body>
+</html>
+
+
+
+
+
+
+
